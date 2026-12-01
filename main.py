@@ -181,6 +181,7 @@ def index(state: State) -> Page:
         "Overall serve %: "
         + percent_text(state.serves_in, state.total_serves),
         Button("Start", set_name),
+        Button("Serve Guide", serve_guide),
         Button("View History", view_history),
     ])
 
@@ -211,6 +212,7 @@ def serve_form(state: State) -> Page:
         "Serves hit less than " + str(round(RUSH_LIMIT))
         + " seconds apart count as rushed.",
         Button("Serve!", hit_serve),
+        Button("Serve Guide", serve_guide),
         Button("Home", index),
     ])
 
@@ -249,6 +251,7 @@ def hit_serve(state: State, serve_type: str, target: str,
         serve_type + " serve %: " + percent_text(counts[0], counts[1])
         + " (" + str(counts[0]) + " of " + str(counts[1]) + ")",
         Button("Serve Again", serve_form),
+        Button("Same Serve Again", repeat_last_serve),
         Button("View Stats", view_stats),
         Button("Home", index),
     ])
@@ -306,6 +309,152 @@ def clear_history(state: State) -> Page:
     # Reset the timer too, so the next serve isn't marked rushed.
     state.last_serve_time = 0.0
     return index(state)
+
+
+# ---------------------------------------------------------------
+# NEW: Additions based on user testing feedback
+# (Tester didn't know what the serve types and targets meant,
+# and wanted a way to hit the same serve again.)
+# ---------------------------------------------------------------
+
+# Short descriptions for someone who doesn't play tennis.
+SERVE_TYPE_INFO = {
+    "flat": "Hit hard and straight with almost no spin. Fastest serve, "
+            "but the hardest to keep in.",
+    "slice": "Hit with sidespin so the ball curves sideways. Great for "
+             "pulling your opponent off the court.",
+    "kick": "Hit with topspin so the ball dips down and bounces up high. "
+            "Slowest serve, but the safest.",
+}
+
+TARGET_INFO = {
+    "T": "Down the middle, where the center line meets the service line "
+         "(it makes a T shape).",
+    "body": "Straight at your opponent's body. Easiest spot to hit.",
+    "wide": "Out toward the sideline, away from your opponent.",
+}
+
+SIDE_INFO = {
+    "deuce": "Serving from the right side of your baseline "
+             "(the first point of every game).",
+    "ad": "Serving from the left side of your baseline.",
+}
+
+
+def chance_change_text(amount: float) -> str:
+    """Turns a decimal like -0.10 into text like "-10%"."""
+    percent = round(amount * 100)
+    if percent >= 0:
+        return "+" + str(percent) + "%"
+    return str(percent) + "%"
+
+
+def serve_type_rows() -> list[list[str]]:
+    """Rows for the serve type table on the guide page."""
+    rows = []
+    for serve_type in SERVE_TYPES:
+        rows.append([serve_type, SERVE_TYPE_INFO[serve_type],
+                     chance_change_text(TYPE_ADJUSTMENT[serve_type])])
+    return rows
+
+
+def target_rows() -> list[list[str]]:
+    """Rows for the target table on the guide page."""
+    rows = []
+    for target in TARGETS:
+        rows.append([target, TARGET_INFO[target],
+                     str(round(BASE_CHANCE[target] * 100)) + "%"])
+    return rows
+
+
+def side_rows() -> list[list[str]]:
+    """Rows for the side table on the guide page."""
+    rows = []
+    for side in SIDES:
+        rows.append([side, SIDE_INFO[side]])
+    return rows
+
+
+@route
+def serve_guide(state: State) -> Page:
+    """Explains every serve type, target, and side in plain words."""
+    return Page(state, [
+        Header("Serve Guide"),
+        "New to tennis? Here is what each option means.",
+        Header("Serve Types", 2),
+        Table(serve_type_rows(), ["Type", "What it does", "Chance change"]),
+        Header("Targets", 2),
+        Table(target_rows(), ["Target", "Where it goes", "Base chance in"]),
+        Header("Sides", 2),
+        Table(side_rows(), ["Side", "Where you serve from"]),
+        Header("Tips", 2),
+        "Wait at least " + str(round(RUSH_LIMIT))
+        + " seconds between serves or your serve gets rushed ("
+        + chance_change_text(-RUSHED_PENALTY) + " chance).",
+        "A slice serve aimed wide from the deuce side gets a "
+        + chance_change_text(SLICE_WIDE_DEUCE_BONUS) + " bonus.",
+        Button("Pick a Serve", serve_form),
+        Button("Home", index),
+    ])
+
+
+@route
+def repeat_last_serve(state: State) -> Page:
+    """
+    Hits the exact same serve (type, target, side) as the last one.
+    If there are no serves yet, it just goes to the serve form.
+
+    Not unit tested when there is a last serve, because it calls
+    hit_serve, which is random (same reason as hit_serve).
+    """
+    if len(state.history) == 0:
+        return serve_form(state)
+    last = state.history[len(state.history) - 1]
+    return hit_serve(state, last.serve_type, last.target, last.side)
+
+
+# Tests for the new additions
+
+# chance_change_text
+assert_equal(chance_change_text(-0.10), "-10%")
+assert_equal(chance_change_text(0.05), "+5%")
+assert_equal(chance_change_text(0.0), "+0%")
+
+# serve_type_rows, target_rows, side_rows
+assert_equal(len(serve_type_rows()), 3)
+assert_equal(serve_type_rows()[0][0], "flat")
+assert_equal(serve_type_rows()[0][2], "-10%")
+assert_equal(serve_type_rows()[2][2], "+5%")
+assert_equal(target_rows()[1][0], "body")
+assert_equal(target_rows()[1][2], "80%")
+assert_equal(target_rows()[2][2], "60%")
+assert_equal(side_rows()[0][0], "deuce")
+assert_equal(len(side_rows()), 2)
+
+# serve_guide
+assert_equal(
+    serve_guide(State("Ryan", [], 0, 0, 0.0)),
+    Page(State("Ryan", [], 0, 0, 0.0), [
+        Header("Serve Guide"),
+        "New to tennis? Here is what each option means.",
+        Header("Serve Types", 2),
+        Table(serve_type_rows(), ["Type", "What it does", "Chance change"]),
+        Header("Targets", 2),
+        Table(target_rows(), ["Target", "Where it goes", "Base chance in"]),
+        Header("Sides", 2),
+        Table(side_rows(), ["Side", "Where you serve from"]),
+        Header("Tips", 2),
+        "Wait at least 5 seconds between serves or your serve gets "
+        "rushed (-15% chance).",
+        "A slice serve aimed wide from the deuce side gets a +5% bonus.",
+        Button("Pick a Serve", serve_form),
+        Button("Home", index),
+    ]))
+
+# repeat_last_serve with no serves yet goes to the serve form
+assert_equal(
+    repeat_last_serve(State("Ryan", [], 0, 0, 0.0)),
+    serve_form(State("Ryan", [], 0, 0, 0.0)))
 
 
 # ---------------------------------------------------------------
@@ -391,6 +540,7 @@ assert_equal(
         "Total serves: 4 | In: 3",
         "Overall serve %: 75%",
         Button("Start", set_name),
+        Button("Serve Guide", serve_guide),
         Button("View History", view_history),
     ]))
 
@@ -415,6 +565,7 @@ assert_equal(
         SelectBox("side", SIDES, "deuce"),
         "Serves hit less than 5 seconds apart count as rushed.",
         Button("Serve!", hit_serve),
+        Button("Serve Guide", serve_guide),
         Button("Home", index),
     ]))
 
